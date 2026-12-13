@@ -272,6 +272,16 @@ communication and human oversight.
 - API keys and sensitive credentials are never exposed
   in frontend code.
 
+## Project Download
+
+The complete CollectWise AI project is available as a ZIP file
+in the Google Drive folder below.
+
+**[Download CollectWise AI — Complete Project ZIP](https://drive.google.com/drive/folders/1JPCa7nWHzehNW8LWOiEC24ycUWZOeqS1?usp=sharing)**
+
+Download and extract the ZIP file, then follow the installation
+and setup instructions provided in this README.
+
 ## Submission
 
 The submission contains the application source code, Eve agent
