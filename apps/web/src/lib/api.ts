@@ -4,8 +4,10 @@ const STORAGE_DEMO_USER_KEY = "collectwise_demo_user_id";
 export function getAuthHeaders(): Record<string, string> {
   const token = localStorage.getItem(STORAGE_TOKEN_KEY);
   const demoUserId = localStorage.getItem(STORAGE_DEMO_USER_KEY);
+  const portalToken = new URLSearchParams(window.location.search).get("token");
   const headers: Record<string, string> = {};
-  if (token) headers.Authorization = `Bearer ${token}`;
+  if (portalToken) headers["x-portal-token"] = portalToken;
+  else if (token) headers.Authorization = `Bearer ${token}`;
   else if (demoUserId) headers["x-demo-user-id"] = demoUserId;
   return headers;
 }

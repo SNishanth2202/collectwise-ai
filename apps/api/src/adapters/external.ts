@@ -43,13 +43,14 @@ export function createTestPaymentLink(params: {
   retailerName: string;
   amountPaise: number;
   referenceId: string;
+  portalToken: string;
 }) {
   const isTestConfigured = env.ENABLE_RAZORPAY_TEST_MODE === "true";
   return {
     mode: isTestConfigured ? "RAZORPAY_TEST_MODE" : "LOCAL_UPI_SIMULATOR",
     amountPaise: params.amountPaise,
     upiIntentUrl: `upi://pay?pa=singhfmcg@okaxis&pn=Singh%20FMCG%20Ludhiana&am=${(params.amountPaise / 100).toFixed(2)}&tn=${encodeURIComponent(`AR-${params.retailerCode}-${params.referenceId}`)}`,
-    testCheckoutUrl: `${env.WEB_URL}/portal?token=portal-${params.retailerCode.toLowerCase()}&payRef=${params.referenceId}`,
+    testCheckoutUrl: `${env.WEB_URL}/portal?token=${encodeURIComponent(params.portalToken)}&payRef=${encodeURIComponent(params.referenceId)}`,
     disclaimer: "Test/simulated payment link only — no real funds are charged.",
   };
 }

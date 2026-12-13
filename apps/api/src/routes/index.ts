@@ -45,7 +45,7 @@ import {
   toolValidateReminder,
 } from "@collectwise/domain";
 import { authenticateRequest, requirePermission, requireRoles, signSessionToken } from "../middleware/auth.js";
-import { getRuntimeCapabilities } from "../env.js";
+import { getRuntimeCapabilities, probeEveServer } from "../env.js";
 import { createTestPaymentLink, verifyHmacSha256Signature } from "../adapters/external.js";
 import { runCollectionAgentTurn } from "../agent-runtime/orchestrator.js";
 import { seedDatabase } from "../../../../prisma/seed.js";
@@ -89,12 +89,13 @@ function escapeCsv(val: unknown): string {
 export function registerRoutes(app: Express) {
   const prisma = getPrisma();
 
-  app.get("/api/health", (_req, res) => {
+  app.get("/api/health", async (_req, res) => {
+    const eveServerReachable = await probeEveServer();
     res.json({
       ok: true,
       service: "collectwise-api",
       timezone: "Asia/Kolkata",
-      capabilities: getRuntimeCapabilities(),
+      capabilities: getRuntimeCapabilities(eveServerReachable),
     });
   });
 
@@ -335,19 +336,37 @@ export function registerRoutes(app: Express) {
         }
       }
 
-      // Collection trends (explicitly distinguishing synthetic historical baseline vs live verified payments)
-      const collectionTrends = [
-        { month: "Jul", collectedPaise: 21000000, isSynthetic: true },
-        { month: "Aug", collectedPaise: 24500000, isSynthetic: true },
-        { month: "Sep", collectedPaise: 19800000, isSynthetic: true },
-        { month: "Oct", collectedPaise: 27400000, isSynthetic: true },
-        { month: "Nov", collectedPaise: 25600000, isSynthetic: true },
-        {
-          month: "Dec",
-          collectedPaise: 25450000 + collectionsReceivedRealPaise,
-          isSynthetic: collectionsReceivedRealPaise === 0,
-        },
-      ];
+      // Show only observed, verified payments for the last six calendar months.
+      const monthKey = (date: Date) => {
+        const parts = new Intl.DateTimeFormat("en-CA", {
+          timeZone: "Asia/Kolkata",
+          year: "numeric",
+          month: "2-digit",
+        }).formatToParts(date);
+        const year = parts.find((part) => part.type === "year")?.value ?? "";
+        const month = parts.find((part) => part.type === "month")?.value ?? "";
+        return `${year}-${month}`;
+      };
+      const now = new Date();
+      const months = Array.from({ length: 6 }, (_, index) => {
+        const date = new Date(now.getFullYear(), now.getMonth() - 5 + index, 1);
+        return {
+          key: monthKey(date),
+          month: new Intl.DateTimeFormat("en-IN", {
+            timeZone: "Asia/Kolkata",
+            month: "short",
+          }).format(date),
+          collectedPaise: 0,
+          isSynthetic: false,
+        };
+      });
+      const observedCollections = new Map(months.map((month) => [month.key, month]));
+      for (const payment of payments) {
+        if (payment.isSynthetic || payment.verificationStatus !== "VERIFIED") continue;
+        const bucket = observedCollections.get(monthKey(payment.receivedAt));
+        if (bucket) bucket.collectedPaise += payment.amountPaise;
+      }
+      const collectionTrends = months.map(({ key: _key, ...month }) => month);
 
       const fourWeekForecast = buildFourWeekForecast({
         referenceDate: new Date(),
@@ -442,7 +461,7 @@ export function registerRoutes(app: Express) {
       const profile = await toolGetRetailerProfile(
         prisma,
         req.user!.organisationId,
-        req.params.id
+        String(req.params.id)
       );
       if (!profile) {
         res.status(404).json({ error: "Retailer not found" });
@@ -477,7 +496,7 @@ export function registerRoutes(app: Express) {
         .parse(req.body);
 
       const retailer = await prisma.retailer.findFirst({
-        where: { id: req.params.id, organisationId: req.user!.organisationId },
+        where: { id: String(req.params.id), organisationId: req.user!.organisationId },
       });
       if (!retailer) {
         res.status(404).json({ error: "Retailer not found" });
@@ -536,7 +555,7 @@ export function registerRoutes(app: Express) {
         .parse(req.body);
 
       const retailer = await prisma.retailer.findFirst({
-        where: { id: req.params.id, organisationId: req.user!.organisationId },
+        where: { id: String(req.params.id), organisationId: req.user!.organisationId },
       });
       if (!retailer) {
         res.status(404).json({ error: "Retailer not found" });
@@ -600,12 +619,32 @@ export function registerRoutes(app: Express) {
     "/api/agent/chat",
     requirePermission("canRunAgent"),
     asyncHandler(async (req, res) => {
-      const body = z.object({ query: z.string().min(1).max(2000) }).parse(req.body);
+      const body = z
+        .object({
+          query: z.string().max(2000).default(""),
+          sessionId: z.string().min(1).optional(),
+          streamIndex: z.number().int().nonnegative().optional(),
+          inputResponses: z
+            .array(z.object({ interactionId: z.string().min(1), optionId: z.string().min(1) }))
+            .optional(),
+        })
+        .parse(req.body);
+      if (!body.query.trim() && !body.inputResponses?.length) {
+        res.status(400).json({ error: "Enter a message or answer a pending Eve request." });
+        return;
+      }
+      if (!body.sessionId && body.inputResponses?.length) {
+        res.status(400).json({ error: "An Eve session is required to answer pending requests." });
+        return;
+      }
       const result = await runCollectionAgentTurn(prisma, {
         organisationId: req.user!.organisationId,
         actorId: req.user!.id,
         actorRole: req.user!.role,
         query: body.query,
+        sessionId: body.sessionId,
+        streamIndex: body.streamIndex,
+        inputResponses: body.inputResponses,
       });
       res.json(result);
     })
@@ -701,7 +740,7 @@ export function registerRoutes(app: Express) {
         .parse(req.body);
 
       const approval = await prisma.approval.findFirst({
-        where: { id: req.params.id, organisationId: req.user!.organisationId },
+        where: { id: String(req.params.id), organisationId: req.user!.organisationId },
         include: { retailer: true },
       });
       if (!approval) {
@@ -1029,7 +1068,7 @@ export function registerRoutes(app: Express) {
 
       const orgId = req.user!.organisationId;
       const dispute = await prisma.dispute.findFirst({
-        where: { id: req.params.id, organisationId: orgId },
+        where: { id: String(req.params.id), organisationId: orgId },
       });
       if (!dispute) {
         res.status(404).json({ error: "Dispute not found" });
@@ -1190,7 +1229,7 @@ export function registerRoutes(app: Express) {
       const result = await toolCompareCollectionStrategies(
         prisma,
         req.user!.organisationId,
-        req.params.retailerId,
+        String(req.params.retailerId),
         focus
       );
       if (!result) {
@@ -1213,7 +1252,7 @@ export function registerRoutes(app: Express) {
       const result = await toolCompareCollectionStrategies(
         prisma,
         req.user!.organisationId,
-        req.params.retailerId,
+        String(req.params.retailerId),
         body.priorityFocus
       );
       if (!result) {
@@ -1389,7 +1428,7 @@ export function registerRoutes(app: Express) {
         .parse(req.body);
 
       const updated = await prisma.paymentPromise.update({
-        where: { id: req.params.id },
+        where: { id: String(req.params.id) },
         data: {
           status: body.status,
           ...(body.promisedDateISO
@@ -1605,7 +1644,7 @@ export function registerRoutes(app: Express) {
     asyncHandler(async (req, res) => {
       const body = z.object({ outcomeNote: z.string().min(2) }).parse(req.body);
       const task = await prisma.salesmanTask.update({
-        where: { id: req.params.id },
+        where: { id: String(req.params.id) },
         data: {
           status: "COMPLETED",
           outcomeNote: body.outcomeNote,
@@ -1660,6 +1699,7 @@ export function registerRoutes(app: Express) {
         retailerName: profile.retailer.name,
         amountPaise: profile.truth.verifiedRecoverablePaise,
         referenceId: profile.retailer.ledgerVersion.toString(),
+        portalToken: profile.retailer.portalToken,
       });
       res.json({ profile, conversations, paymentLink });
     })

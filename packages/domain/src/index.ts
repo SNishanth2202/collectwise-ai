@@ -1160,62 +1160,57 @@ export async function toolGenerateDailyBriefing(
   const totalDisputedPaise = retailers.reduce((s, r) => s + r.truth.disputedAmountPaise, 0);
   const totalUnallocatedPaise = retailers.reduce((s, r) => s + r.truth.unallocatedPaymentPaise, 0);
 
-  const actions = [
-    {
-      priority: 1,
-      retailerName: "Arora General Store",
-      amountPaise: 18500000,
-      action: "Review & approve polite-firm 4-part instalment draft",
-      why: "94 days late (₹1,85,000) with broken Diwali promise, yet keeps buying on cash. Instalments recover arrears without losing cash orders.",
-    },
-    {
-      priority: 2,
-      retailerName: "New Bharat Provision",
-      amountPaise: 24000000,
-      action: "Dispatch Bittu to verify son's phone number on Focal Point route",
-      why: "Highest overdue (₹2,40,000), 61 days late, old phone dead. Automated messaging is blocked by Firewall.",
-    },
-    {
-      priority: 3,
-      retailerName: "Jain Departmental",
-      amountPaise: 7450000,
-      action: "Confirm ₹25,000 UPI allocation before sending any balance reminder",
-      why: "Prevents double-subtraction or embarrassing a regular buyer over an already-paid ₹25,000.",
-    },
-    {
-      priority: 4,
-      retailerName: "Kapoor Kiryana",
-      amountPaise: 3800000,
-      action: "Collect return receipt for ₹12,000 claim; pursue only undisputed ₹26,000",
-      why: "Disputed amount is protected so goodwill stays intact while resolving the godown mismatch.",
-    },
-    {
-      priority: 5,
-      retailerName: "Malhotra Stores",
-      amountPaise: 980000,
-      action: "No formal message — optional private call by Gurpreet",
-      why: "Flagged as family (cousin); formal reminders blocked by Relationship Protection Firewall.",
-    },
-    {
-      priority: 6,
-      retailerName: "Royal Mart",
-      amountPaise: 11000000,
-      action: "Bittu to verify alleged renovation on Gill Road",
-      why: "Shutter down x2; avoiding premature legal assumption until verified.",
-    },
-    {
-      priority: 7,
-      retailerName: "Sethi Super Mart",
-      amountPaise: 6240000,
-      action: "Wait & Monitor (cycle settlement expected within ~3 days)",
-      why: "Biggest monthly buyer (₹3.2L/mo) who always pays ~2 weeks late; currently 12 days past due.",
-    },
-  ];
+  const actions = [...retailers]
+    .sort((a, b) => b.twin.collectionPriority - a.twin.collectionPriority)
+    .map((retailer, index) => {
+      const amountPaise = retailer.truth.verifiedRecoverablePaise;
+      let action = "Prepare a polite balance review for owner approval";
+      let why = `${retailer.truth.maxDaysPastDue} days past due; priority ${retailer.twin.collectionPriority}/100 and reliability ${retailer.twin.paymentReliability}/100.`;
+
+      if (retailer.formalRemindersBlocked || retailer.optOut) {
+        action = "Keep formal outreach blocked; use an allowed private channel only";
+        why = retailer.formalRemindersBlocked
+          ? "The retailer's relationship policy blocks formal reminders."
+          : "The retailer has opted out of automated contact.";
+      } else if (retailer.contactStatus !== "VERIFIED") {
+        action = "Verify the primary contact before sending a reminder";
+        why = `Primary contact status is ${retailer.contactStatus.toLowerCase()}.`;
+      } else if (retailer.status === "RENOVATION_UNVERIFIED") {
+        action = "Schedule a field visit to verify the store status";
+        why = "Store status is marked for verification; confirm it before formal outreach.";
+      } else if (retailer.truth.unallocatedPaymentPaise > 0) {
+        action = "Reconcile the unallocated payment before quoting a balance";
+        why = `${formatPaiseINR(retailer.truth.unallocatedPaymentPaise)} remains unallocated.`;
+      } else if (retailer.truth.disputedAmountPaise > 0) {
+        action = "Review the dispute evidence and pursue only verified recoverable balance";
+        why = `${formatPaiseINR(retailer.truth.disputedAmountPaise)} is disputed and excluded from the verified amount.`;
+      } else if (
+        retailer.twin.paymentReliability >= 80 &&
+        retailer.truth.maxDaysPastDue < 15
+      ) {
+        action = "Wait and monitor the account's normal payment cycle";
+        why = `Reliability is ${retailer.twin.paymentReliability}/100 and the account is ${retailer.truth.maxDaysPastDue} days past due.`;
+      } else if (
+        retailer.twin.collectionPriority >= 70 ||
+        retailer.truth.maxDaysPastDue >= 60
+      ) {
+        action = "Review a respectful instalment proposal or field follow-up";
+        why = `Priority ${retailer.twin.collectionPriority}/100, ${retailer.truth.maxDaysPastDue} days past due, and ${formatPaiseINR(amountPaise)} verified recoverable.`;
+      }
+
+      return {
+        priority: index + 1,
+        retailerId: retailer.id,
+        retailerName: retailer.name,
+        amountPaise,
+        action,
+        why,
+      };
+    });
 
   return {
     generatedAtIST: formatIST(new Date()),
-    portfolioContextNote:
-      "7 tracked core scenario accounts total ₹7,19,700 recorded overdue (subset of Singh FMCG's ~120 retailers / 40 overdue / ₹18,00,000 scenario).",
+    portfolioContextNote: `${retailers.length} tracked account(s) contain ${formatPaiseINR(totalRecordedPaise)} in recorded balances. The broader portfolio scenario figures are separate from these account-level records.`,
     metrics: {
       totalRecordedPaise,
       totalVerifiedPaise,
@@ -1248,8 +1243,10 @@ export async function toolGenerateWeeklyReport(
     generatedAtIST: formatIST(new Date()),
     briefing,
     fourWeekForecast: forecast,
-    recommendationSummary:
-      "Focus Bittu's route on New Bharat Provision & Royal Mart verification, approve Arora instalment proposal, and settle Jain/Kapoor reconciliations before sending demands.",
+    recommendationSummary: briefing.prioritisedActions
+      .slice(0, 4)
+      .map((action) => `${action.retailerName}: ${action.action}`)
+      .join("; "),
   };
 }
 
