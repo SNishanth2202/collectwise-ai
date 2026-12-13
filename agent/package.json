@@ -1,0 +1,20 @@
+{
+  "name": "@collectwise/agent",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "eve dev",
+    "build": "eve build",
+    "info": "eve info",
+    "eval": "eve eval"
+  },
+  "dependencies": {
+    "@collectwise/shared": "*",
+    "@collectwise/financial-engine": "*",
+    "@collectwise/policy-engine": "*",
+    "@prisma/client": "^6.6.0",
+    "eve": "^1.11.0",
+    "zod": "^3.24.2"
+  }
+}

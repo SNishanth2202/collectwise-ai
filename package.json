@@ -1,0 +1,44 @@
+{
+  "name": "collectwise-ai",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CollectWise AI — The Polite Collector: Agentic Accounts Receivable & Relationship Protection Platform for Indian MSMEs",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "agent"
+  ],
+  "scripts": {
+    "dev": "concurrently -n api,web -c emerald,blue \"npm run dev --workspace=apps/api\" \"npm run dev --workspace=apps/web\"",
+    "dev:api": "npm run dev --workspace=apps/api",
+    "dev:web": "npm run dev --workspace=apps/web",
+    "dev:eve": "npx eve dev",
+    "build": "npm run build --workspace=packages/shared && npm run build --workspace=packages/financial-engine && npm run build --workspace=packages/policy-engine && npm run build --workspace=apps/api && npm run build --workspace=apps/web",
+    "db:generate": "npx prisma generate --schema=prisma/schema.prisma",
+    "db:push": "npx prisma db push --schema=prisma/schema.prisma",
+    "db:seed": "npx tsx prisma/seed.ts",
+    "db:reset": "npx prisma db push --force-reset --schema=prisma/schema.prisma && npx tsx prisma/seed.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "eval:eve": "npx eve eval",
+    "eval:local": "npx tsx scripts/run-local-evals.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "package:zip": "npx tsx scripts/create-submission-zip.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.50.1",
+    "@types/node": "^22.10.2",
+    "concurrently": "^9.1.2",
+    "prisma": "^6.6.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vitest": "^3.1.1"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.6.0",
+    "eve": "^1.11.0",
+    "zod": "^3.24.2"
+  }
+}

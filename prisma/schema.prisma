@@ -1,0 +1,621 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Organisation {
+  id                  String                @id @default(cuid())
+  name                String
+  slug                String                @unique
+  city                String                @default("Ludhiana")
+  state               String                @default("Punjab")
+  currency            String                @default("INR")
+  timezone            String                @default("Asia/Kolkata")
+  portfolioTotalShops Int                   @default(120)
+  portfolioOverdueCnt Int                   @default(40)
+  portfolioOverdueAmt Int                   @default(180000000) // ₹18,00,000 in paise (scenario context)
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+
+  settings            OrganisationSettings?
+  users               User[]
+  retailers           Retailer[]
+  invoices            Invoice[]
+  payments            Payment[]
+  creditNotes         CreditNote[]
+  disputes            Dispute[]
+  evidences           Evidence[]
+  salesmanNotes       SalesmanNote[]
+  collectionScores    CollectionScore[]
+  collectionStrategies CollectionStrategy[]
+  collectionMissions  CollectionMission[]
+  reminders           Reminder[]
+  conversations       Conversation[]
+  approvals           Approval[]
+  promises            PaymentPromise[]
+  instalmentPlans     InstalmentPlan[]
+  salesmanTasks       SalesmanTask[]
+  scheduledJobs       ScheduledJob[]
+  auditLogs           AuditLog[]
+  agentRuns           AgentRun[]
+  policyViolations    PolicyViolation[]
+  notifications       Notification[]
+}
+
+model OrganisationSettings {
+  id                    String       @id @default(cuid())
+  organisationId        String       @unique
+  organisation          Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  ownerName             String
+  preferredLanguages    String       @default("[\"en\",\"hi\",\"pa\"]") // JSON array
+  defaultCreditDays     Int          @default(21)
+  reminderCadenceDays   String       @default("[3,7,15,30]") // JSON array
+  maxAllowedTone        String       @default("POLITE_FIRM") // GENTLE | POLITE_FIRM | FIRM
+  workingHoursStart     String       @default("09:30") // IST HH:mm
+  workingHoursEnd       String       @default("19:30") // IST HH:mm
+  quietHoursEnabled     Boolean      @default(true)
+  cooldownHours         Int          @default(72)
+  requireOwnerApproval  Boolean      @default(true)
+  autoApproveGentle     Boolean      @default(false)
+  maxInstalmentsAllowed Int          @default(4)
+  maxNegotiationDays    Int          @default(45)
+  onboardingCompleted   Boolean      @default(true)
+  updatedAt             DateTime     @updatedAt
+}
+
+model User {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  email          String       @unique
+  name           String
+  role           String       // OWNER | SALESMAN | ACCOUNTANT | RETAILER
+  phone          String?
+  passwordHash   String
+  retailerId     String?      // Scoped retailer for RETAILER role
+  retailer       Retailer?    @relation(fields: [retailerId], references: [id], onDelete: SetNull)
+  isActive       Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([organisationId, role])
+}
+
+model Retailer {
+  id                      String               @id @default(cuid())
+  organisationId          String
+  organisation            Organisation         @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  code                    String
+  name                    String
+  ownerName               String
+  category                String               @default("General Store")
+  area                    String               @default("Ludhiana")
+  address                 String?
+  latitude                Float?
+  longitude               Float?
+  locationVerified        Boolean              @default(false)
+  preferredLanguage       String               @default("hi") // en | hi | pa | hinglish
+  preferredContactTime    String               @default("11:00-17:00")
+  creditLimitPaise        Int                  @default(20000000)
+  creditTermsDays         Int                  @default(21)
+  tenureMonths            Int                  @default(60)
+  monthlyVolumePaise      Int                  @default(15000000)
+  avgPaymentDelayDays     Int                  @default(14)
+  status                  String               @default("ACTIVE") // ACTIVE | RENOVATION_UNVERIFIED | WATCHLIST | CASH_ONLY
+  storeStatusNote         String?
+  formalRemindersBlocked  Boolean              @default(false)
+  optOut                  Boolean              @default(false)
+  maxPermittedTone        String               @default("POLITE_FIRM") // NONE | GENTLE | POLITE_FIRM | FIRM
+  allowedChannels         String               @default("[\"WHATSAPP\",\"PHONE\",\"VISIT\"]") // JSON array
+  restrictions            String               @default("[]") // JSON array of strings
+  scenarioTag             String?              // e.g. ARORA, SETHI, KAPOOR, NEW_BHARAT, MALHOTRA, JAIN, ROYAL
+  isCoreScenario          Boolean              @default(true)
+  isSynthetic             Boolean              @default(false)
+  ledgerVersion           Int                  @default(1)
+  lastContactedAt         DateTime?
+  portalToken             String               @unique @default(cuid())
+  createdAt               DateTime             @default(now())
+  updatedAt               DateTime             @updatedAt
+
+  contacts                Contact[]
+  relationshipProfile     RelationshipProfile?
+  invoices                Invoice[]
+  payments                Payment[]
+  creditNotes             CreditNote[]
+  disputes                Dispute[]
+  evidences               Evidence[]
+  salesmanNotes           SalesmanNote[]
+  collectionScores        CollectionScore[]
+  collectionStrategies    CollectionStrategy[]
+  reminders               Reminder[]
+  conversations           Conversation[]
+  approvals               Approval[]
+  promises                PaymentPromise[]
+  instalmentPlans         InstalmentPlan[]
+  salesmanTasks           SalesmanTask[]
+  users                   User[]
+
+  @@unique([organisationId, code])
+  @@index([organisationId, scenarioTag])
+}
+
+model Contact {
+  id                 String    @id @default(cuid())
+  retailerId         String
+  retailer           Retailer  @relation(fields: [retailerId], references: [id], onDelete: Cascade)
+  name               String
+  role               String    // OWNER | SON | MANAGER | ACCOUNTANT
+  phone              String
+  whatsappNumber     String?
+  email              String?
+  isPrimary          Boolean   @default(true)
+  verificationStatus String    @default("VERIFIED") // VERIFIED | INVALID | UNVERIFIED | CHANGED
+  invalidReason      String?
+  verifiedAt         DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@index([retailerId, verificationStatus])
+}
+
+model RelationshipProfile {
+  id                      String   @id @default(cuid())
+  retailerId              String   @unique
+  retailer                Retailer @relation(fields: [retailerId], references: [id], onDelete: Cascade)
+  relationshipType        String   @default("LONG_TERM_CUSTOMER") // FAMILY | CLOSE_FRIEND | TOP_BUYER | LONG_TERM_CUSTOMER | NEW_OWNERSHIP | AT_RISK
+  relationshipSensitivity Int      @default(50) // 0-100 configurable heuristic
+  commercialImportance    Int      @default(50) // 0-100 configurable heuristic
+  paymentReliability      Int      @default(50) // 0-100 configurable heuristic
+  contactConfidence       Int      @default(80) // 0-100
+  dataConfidence          Int      @default(80) // 0-100
+  collectionPriority      Int      @default(50) // 0-100
+  brokenPromisesCount     Int      @default(0)
+  fulfilledPromisesCount  Int      @default(0)
+  cashOrdersWhileOverdue  Boolean  @default(false)
+  ownerNotes              String?
+  lastOutcome             String?
+  heuristicExplanation    String   @default("{}") // JSON explanation of factor breakdown
+  updatedAt               DateTime @updatedAt
+}
+
+model Invoice {
+  id                 String              @id @default(cuid())
+  organisationId     String
+  organisation       Organisation        @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  retailerId         String
+  retailer           Retailer            @relation(fields: [retailerId], references: [id], onDelete: Cascade)
+  invoiceNumber      String
+  issueDate          DateTime
+  dueDate            DateTime
+  totalAmountPaise   Int
+  paidAmountPaise    Int                 @default(0)
+  creditedPaise      Int                 @default(0)
+  disputedPaise      Int                 @default(0)
+  status             String              @default("OVERDUE") // PAID | PARTIAL | OVERDUE | DISPUTED | OPEN
+  daysPastDue        Int                 @default(0)
+  description        String?
+  isSynthetic        Boolean             @default(false)
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  allocations        PaymentAllocation[]
+  disputes           Dispute[]
+  creditNotes        CreditNote[]
+
+  @@unique([organisationId, invoiceNumber])
+  @@index([organisationId, retailerId, status])
+}
+
+model Payment {
+  id                  String              @id @default(cuid())
+  organisationId      String
+  organisation        Organisation        @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  retailerId          String
+  retailer            Retailer            @relation(fields: [retailerId], references: [id], onDelete: Cascade)
+  amountPaise         Int
+  unallocatedPaise    Int                 @default(0)
+  method              String              // UPI | NEFT | CASH | CHEQUE | RAZORPAY_TEST
+  referenceNumber     String?
+  idempotencyKey      String?             @unique
+  receivedAt          DateTime            @default(now())
+  verificationStatus  String              @default("VERIFIED") // VERIFIED | CLAIMED | UNALLOCATED_PENDING_CHECK | REFLECTED_ALREADY | REJECTED
+  isAlreadyReflected  Boolean             @default(false)
+  bankMatched         Boolean             @default(false)
+  notes               String?
+  isSynthetic         Boolean             @default(false)
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  allocations         PaymentAllocation[]
+
+  @@index([organisationId, retailerId, verificationStatus])
+}
+
+model PaymentAllocation {
+  id             String   @id @default(cuid())
+  paymentId      String
+  payment        Payment  @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  invoiceId      String
+  invoice        Invoice  @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  amountPaise    Int
+  status         String   @default("CONFIRMED") // PROPOSED | CONFIRMED | REJECTED
+  proposedBy     String   @default("SYSTEM")
+  approvedBy     String?
+  createdAt      DateTime @default(now())
+
+  @@unique([paymentId, invoiceId])
+}
+
+model CreditNote {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  retailerId     String
+  retailer       Retailer     @relation(fields: [retailerId], references: [id], onDelete: Cascade)
+  invoiceId      String?
+  invoice        Invoice?     @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  amountPaise    Int
+  reason         String
+  status         String       @default("PROPOSED") // PROPOSED | CONFIRMED | REJECTED
+  createdBy      String
+  approvedBy     String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([organisationId, retailerId, status])
+}
+
+model Dispute {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  retailerId     String
+  retailer       Retailer     @relation(fields: [retailerId], references: [id], onDelete: Cascade)
+  invoiceId      String?
+  invoice        Invoice?     @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  type           String       // DAMAGED_STOCK | SHORT_DELIVERY | RATE_DIFFERENCE | ALREADY_PAID
+  amountPaise    Int
+  description    String
+  status         String       @default("OPEN") // OPEN | EVIDENCE_REQUESTED | UNDER_REVIEW | RESOLVED_CREDIT | REJECTED
+  resolutionNote String?
+  raisedBy       String
+  resolvedBy     String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([organisationId, retailerId, status])
+}
+
+model Evidence {
+  id                 String       @id @default(cuid())
+  organisationId     String
+  organisation       Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  retailerId         String
+  retailer           Retailer     @relation(fields: [retailerId], references: [id], onDelete: Cascade)
+  sourceType         String       // UPI_SCREENSHOT | RETURN_RECEIPT | BANK_STATEMENT | STORE_PHOTO | VOICE_NOTE | LEDGER_ENTRY
+  title              String
+  description        String?
+  filePath           String?
+  mimeType           String?
+  fileSizeBytes      Int?
+  claimedAmountPaise Int?
+  referenceCode      String?
+  verificationStatus String       @default("UNVERIFIED") // UNVERIFIED | VERIFIED | CONTRADICTED | REJECTED
+  verifiedBy         String?
+  verifiedAt         DateTime?
+  createdAt          DateTime     @default(now())
+
+  @@index([organisationId, retailerId, verificationStatus])
+}
+
+model SalesmanNote {
+  id                 String       @id @default(cuid())
+  organisationId     String
+  organisation       Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  retailerId         String
+  retailer           Retailer     @relation(fields: [retailerId], references: [id], onDelete: Cascade)
+  authorId           String
+  authorName         String
+  rawText            String
+  inputMode          String       @default("TEXT") // TEXT | VOICE_TRANSCRIPT
+  extractedEvents    String       @default("[]") // JSON array of structured events
+  confirmedByAuthor  Boolean      @default(false)
+  visitOutcome       String?
+  recordedAt         DateTime     @default(now())
+
+  @@index([organisationId, retailerId])
+}
+
+model CollectionScore {
+  id                     String       @id @default(cuid())
+  organisationId         String
+  organisation           Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  retailerId             String
+  retailer               Retailer     @relation(fields: [retailerId], references: [id], onDelete: Cascade)
+  priorityScore          Int
+  reliabilityScore       Int
+  relationshipRiskScore  Int
+  contactConfidenceScore Int
+  dataConfidenceScore    Int
+  factorBreakdown        String       @default("{}") // JSON
+  computedAt             DateTime     @default(now())
+
+  @@index([organisationId, retailerId])
+}
+
+model CollectionStrategy {
+  id                  String       @id @default(cuid())
+  organisationId      String
+  organisation        Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  retailerId          String
+  retailer            Retailer     @relation(fields: [retailerId], references: [id], onDelete: Cascade)
+  strategyKey         String       // WAIT_MONITOR | GENTLE_REMINDER | POLITE_FIRM_REMINDER | INSTALMENT_NEGOTIATION | OWNER_CALL | SALESMAN_VISIT | DISPUTE_RESOLUTION_FIRST
+  label               String
+  isRecommended       Boolean      @default(false)
+  estRecoveryMinPaise Int
+  estRecoveryMaxPaise Int
+  estDaysToRecover    Int
+  relationshipRisk    String       // LOW | MEDIUM | HIGH
+  collectionEffort    String       // LOW | MEDIUM | HIGH
+  evidenceQuality     String       // LOW | MEDIUM | HIGH
+  uncertaintyNote     String
+  rationale           String
+  assumptions         String       @default("{}") // JSON
+  createdAt           DateTime     @default(now())
+
+  @@index([organisationId, retailerId])
+}
+
+model CollectionMission {
+  id                    String       @id @default(cuid())
+  organisationId        String
+  organisation          Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  title                 String
+  targetAmountPaise     Int
+  targetDeadline        DateTime
+  maxEffort             String       @default("MEDIUM") // LOW | MEDIUM | HIGH
+  relationshipProtection String      @default("HIGH") // STANDARD | HIGH | STRICT
+  conservativePaise     Int
+  expectedPaise         Int
+  optimisticPaise       Int
+  shortfallPaise        Int
+  planJson              String       // JSON ranked actions and exclusions
+  status                String       @default("DRAFT") // DRAFT | ACTIVE | COMPLETED
+  createdAt             DateTime     @default(now())
+
+  @@index([organisationId, status])
+}
+
+model Reminder {
+  id               String       @id @default(cuid())
+  organisationId   String
+  organisation     Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  retailerId       String
+  retailer         Retailer     @relation(fields: [retailerId], references: [id], onDelete: Cascade)
+  channel          String       // WHATSAPP_SIMULATED | WHATSAPP_CLOUD | SMS | PHONE_SCRIPT | OWNER_PRIVATE
+  language         String       @default("hi")
+  tone             String       // GENTLE | POLITE_FIRM | FIRM
+  amountPaise      Int
+  content          String
+  idempotencyKey   String       @unique
+  status           String       @default("DRAFT") // DRAFT | PENDING_APPROVAL | APPROVED | SENT | BLOCKED | INVALIDATED
+  blockReason      String?
+  ledgerVersion    Int
+  approvalId       String?
+  sentAt           DateTime?
+  isSimulated      Boolean      @default(true)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  @@index([organisationId, retailerId, status])
+}
+
+model Conversation {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  retailerId     String?
+  retailer       Retailer?    @relation(fields: [retailerId], references: [id], onDelete: Cascade)
+  channel        String       @default("WHATSAPP_SIMULATOR") // WHATSAPP_SIMULATOR | AI_WORKSPACE | RETAILER_PORTAL
+  title          String
+  isSimulated    Boolean      @default(true)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  messages       Message[]
+
+  @@index([organisationId, retailerId])
+}
+
+model Message {
+  id               String       @id @default(cuid())
+  conversationId   String
+  conversation     Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderType       String       // AGENT | OWNER | RETAILER | SYSTEM
+  senderName       String
+  language         String       @default("en")
+  content          String
+  intent           String?      // PROMISE | INSTALMENT_REQUEST | ALREADY_PAID | DAMAGED_STOCK | OPT_OUT | WRONG_RECIPIENT | GENERAL
+  isSimulated      Boolean      @default(true)
+  injectionFlagged Boolean      @default(false)
+  metadataJson     String       @default("{}")
+  createdAt        DateTime     @default(now())
+
+  @@index([conversationId, createdAt])
+}
+
+model Approval {
+  id               String       @id @default(cuid())
+  organisationId   String
+  organisation     Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  retailerId       String
+  retailer         Retailer     @relation(fields: [retailerId], references: [id], onDelete: Cascade)
+  actionType       String       // CUSTOMER_MESSAGE | INSTALMENT_PROPOSAL | SALESMAN_VISIT | PAYMENT_ALLOCATION | CREDIT_POLICY | DISPUTE_RESOLUTION
+  recipientPhone   String?
+  recipientName    String
+  amountPaise      Int
+  tone             String       @default("POLITE_FIRM")
+  language         String       @default("hi")
+  proposedContent  String
+  rationale        String
+  ledgerVersion    Int
+  bindingHash      String       // SHA-256 of recipient + amount + content + ledgerVersion
+  status           String       @default("PENDING") // PENDING | APPROVED | REJECTED | POSTPONED | INVALIDATED | EXECUTED
+  invalidationReason String?
+  decidedBy        String?
+  decidedAt        DateTime?
+  expiresAt        DateTime?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  @@index([organisationId, status])
+  @@index([retailerId, status])
+}
+
+model PaymentPromise {
+  id               String       @id @default(cuid())
+  organisationId   String
+  organisation     Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  retailerId       String
+  retailer         Retailer     @relation(fields: [retailerId], references: [id], onDelete: Cascade)
+  amountPaise      Int
+  promisedDate     DateTime?    // Null when ambiguous expression was not silently fabricated
+  rawExpression    String
+  isAmbiguous      Boolean      @default(false)
+  clarificationNote String?
+  sourceChannel    String       @default("WHATSAPP_SIMULATOR")
+  status           String       @default("PENDING") // PENDING | FULFILLED | PARTIAL | BROKEN | RESCHEDULED | CLARIFICATION_NEEDED
+  fulfilledPaise   Int          @default(0)
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  @@index([organisationId, retailerId, status])
+}
+
+model InstalmentPlan {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  retailerId     String
+  retailer       Retailer     @relation(fields: [retailerId], references: [id], onDelete: Cascade)
+  totalPaise     Int
+  numInstalments Int
+  scheduleJson   String       // JSON array of { index, dueDate, amountPaise, status }
+  status         String       @default("PROPOSED") // PROPOSED | APPROVED | ACTIVE | COMPLETED | REJECTED
+  approvedBy     String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([organisationId, retailerId])
+}
+
+model SalesmanTask {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  retailerId     String
+  retailer       Retailer     @relation(fields: [retailerId], references: [id], onDelete: Cascade)
+  assignedTo     String       @default("Bittu")
+  taskType       String       // COLLECTION_VISIT | CONTACT_VERIFICATION | STORE_VERIFICATION | EVIDENCE_COLLECTION | DISPUTE_CHECK | FOLLOW_UP
+  priority       String       @default("HIGH") // LOW | MEDIUM | HIGH | URGENT
+  visitOrder     Int          @default(99)
+  title          String
+  talkingPoints  String       @default("[]") // JSON array
+  dueDate        DateTime
+  status         String       @default("OPEN") // OPEN | IN_PROGRESS | COMPLETED | CANCELLED
+  outcomeNote    String?
+  completedAt    DateTime?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([organisationId, status])
+}
+
+model ScheduledJob {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  jobKey         String
+  name           String
+  cronExpression String
+  timezone       String       @default("Asia/Kolkata")
+  lastRunKey     String?      @unique // Idempotency key for scheduled execution
+  lastRunAt      DateTime?
+  lastStatus     String       @default("IDLE") // IDLE | RUNNING | COMPLETED | FAILED
+  lastSummary    String?
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([organisationId, jobKey])
+}
+
+model AuditLog {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  actorId        String
+  actorRole      String
+  action         String
+  entityType     String
+  entityId       String
+  reason         String
+  result         String       // SUCCESS | BLOCKED | ERROR | INVALIDATED
+  metadataJson   String       @default("{}")
+  createdAt      DateTime     @default(now())
+
+  @@index([organisationId, createdAt])
+  @@index([entityType, entityId])
+}
+
+model AgentRun {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  runtimeMode    String       // EVE_RUNTIME | LOCAL_DEMO_ADAPTER
+  sessionId      String?
+  trigger        String       // CHAT | DAILY_BRIEFING | SCHEDULE | SIMULATOR | MISSION
+  userQuery      String
+  subagentsUsed  String       @default("[]") // JSON array
+  toolsCalled    String       @default("[]") // JSON array of { tool, input, status, summary }
+  responseText   String
+  status         String       @default("COMPLETED") // COMPLETED | PAUSED_FOR_APPROVAL | FAILED
+  durationMs     Int          @default(0)
+  createdAt      DateTime     @default(now())
+
+  @@index([organisationId, createdAt])
+}
+
+model PolicyViolation {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  retailerId     String?
+  ruleCode       String       // INVALID_CONTACT | FORMAL_PROHIBITED | DISPUTED_AMOUNT | UNALLOCATED_UNCERTAIN | MISSING_APPROVAL | QUIET_HOURS | COOLDOWN_ACTIVE | OPT_OUT | DUPLICATE_SEND | PROMPT_INJECTION
+  severity       String       @default("BLOCK") // BLOCK | WARN
+  attemptedAction String
+  reason         String
+  actor          String       @default("AGENT")
+  createdAt      DateTime     @default(now())
+
+  @@index([organisationId, createdAt])
+}
+
+model Notification {
+  id             String       @id @default(cuid())
+  organisationId String
+  organisation   Organisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  targetRole     String       @default("OWNER") // OWNER | SALESMAN | ACCOUNTANT | ALL
+  title          String
+  message        String
+  severity       String       @default("INFO") // INFO | WARNING | ACTION_REQUIRED | SUCCESS
+  entityType     String?
+  entityId       String?
+  isRead         Boolean      @default(false)
+  createdAt      DateTime     @default(now())
+
+  @@index([organisationId, isRead])
+}
