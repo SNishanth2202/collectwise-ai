@@ -15,7 +15,8 @@ import {
   toolRequestApproval,
   toolValidateReminder,
 } from "@collectwise/domain";
-import { env, getRuntimeCapabilities } from "../env.js";
+import { env, getRuntimeCapabilities, probeEveServer } from "../env.js";
+import { runEveTurn, type EveInputResponse } from "./eve-client.js";
 
 export interface ToolTraceItem {
   tool: string;
@@ -34,6 +35,59 @@ export interface AgentChatResponse {
   decisionExplanation: string;
   supportingRecords: Record<string, unknown>;
   pendingApprovalsCount: number;
+  sessionId?: string;
+  streamIndex?: number;
+  status?: "completed" | "waiting" | "failed";
+  inputRequests?: unknown[];
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function summarizeEveToolCalls(events: unknown[]): ToolTraceItem[] {
+  const traces = new Map<string, ToolTraceItem>();
+  for (const event of events) {
+    const record = asRecord(event);
+    const type = typeof record.type === "string" ? record.type : "";
+    const data = asRecord(record.data);
+    if (type === "call.requested") {
+      const capability = asRecord(data.capability);
+      const name = String(capability.name ?? "tool");
+      const id = String(data.callId ?? `${name}-${traces.size}`);
+      traces.set(id, {
+        tool: name,
+        input: asRecord(data.input),
+        status: "SKIPPED",
+        summary: "Eve requested this tool action; no settlement event was observed.",
+      });
+    }
+    if (type === "call.settled") {
+      const id = String(data.callId ?? `call-${traces.size}`);
+      const previous = traces.get(id);
+      const outcome = String(data.outcome ?? "failed");
+      traces.set(id, {
+        tool: previous?.tool ?? "tool",
+        input: previous?.input ?? {},
+        status: outcome === "completed" ? "COMPLETED" : "BLOCKED",
+        summary: `Eve reported ${outcome} for this action${data.reason ? `: ${String(data.reason)}` : "."}`,
+      });
+    }
+  }
+  return [...traces.values()];
+}
+
+function summarizeEveSubagents(events: unknown[]): string[] {
+  const names = new Set<string>();
+  for (const event of events) {
+    const record = asRecord(event);
+    if (record.type !== "task.started") continue;
+    const data = asRecord(record.data);
+    if (data.kind === "agent") names.add(String(data.name ?? "subagent"));
+  }
+  return [...names];
 }
 
 export async function runCollectionAgentTurn(
@@ -43,10 +97,14 @@ export async function runCollectionAgentTurn(
     actorId: string;
     actorRole: string;
     query: string;
+    sessionId?: string;
+    streamIndex?: number;
+    inputResponses?: EveInputResponse[];
   }
 ): Promise<AgentChatResponse> {
   const startedAt = Date.now();
-  const caps = getRuntimeCapabilities();
+  const eveServerReachable = await probeEveServer();
+  const caps = getRuntimeCapabilities(eveServerReachable);
   const q = params.query.trim();
   const lower = q.toLowerCase();
 
@@ -98,47 +156,82 @@ export async function runCollectionAgentTurn(
     };
   }
 
-  // Optional live Eve HTTP forwarding when Node >= 24 and EVE_BASE_URL is configured
-  if (caps.activeRuntimeMode === "EVE_RUNTIME" && env.EVE_BASE_URL) {
+  if (caps.activeRuntimeMode === "EVE_RUNTIME") {
     try {
-      const resp = await fetch(`${env.EVE_BASE_URL.replace(/\/$/, "")}/eve/v1/session`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: q }),
+      const eveTurn = await runEveTurn({
+        query: q,
+        sessionId: params.sessionId,
+        streamIndex: params.streamIndex,
+        inputResponses: params.inputResponses,
       });
-      if (resp.ok) {
-        const evePayload = (await resp.json()) as { sessionId?: string; reply?: string };
-        const run = await prisma.agentRun.create({
-          data: {
-            organisationId: params.organisationId,
-            runtimeMode: "EVE_RUNTIME",
-            sessionId: evePayload.sessionId ?? null,
-            trigger: "CHAT",
-            userQuery: q,
-            subagentsUsed: JSON.stringify(["main-orchestrator"]),
-            toolsCalled: JSON.stringify([]),
-            responseText: evePayload.reply ?? "Forwarded turn to live Eve runtime.",
-            status: "COMPLETED",
-            durationMs: Date.now() - startedAt,
-          },
-        });
-        return {
-          runId: run.id,
+      const toolsCalled = summarizeEveToolCalls(eveTurn.events);
+      const subagentsUsed = summarizeEveSubagents(eveTurn.events);
+      const pending = await prisma.approval.count({
+        where: { organisationId: params.organisationId, status: "PENDING" },
+      });
+      const reply =
+        eveTurn.reply ||
+        (eveTurn.status === "waiting"
+          ? "Eve is waiting for your response before continuing."
+          : "");
+      const run = await prisma.agentRun.create({
+        data: {
+          organisationId: params.organisationId,
           runtimeMode: "EVE_RUNTIME",
-          blockerNote: null,
-          subagentsUsed: ["main-orchestrator"],
-          toolsCalled: [],
-          reply: run.responseText,
-          decisionExplanation: "Executed via live Eve HTTP channel (/eve/v1/session).",
-          supportingRecords: { eveSessionId: evePayload.sessionId },
-          pendingApprovalsCount: await prisma.approval.count({
-            where: { organisationId: params.organisationId, status: "PENDING" },
-          }),
-        };
-      }
-    } catch {
-      // Fall through cleanly to Local Demo Adapter if external Eve server is unreachable
+          sessionId: eveTurn.sessionId ?? null,
+          trigger: "CHAT",
+          userQuery: q || "[Eve approval response]",
+          subagentsUsed: JSON.stringify(subagentsUsed),
+          toolsCalled: JSON.stringify(toolsCalled),
+          responseText: reply,
+          status:
+            eveTurn.status === "failed"
+              ? "FAILED"
+              : eveTurn.status === "waiting"
+              ? "WAITING"
+              : "COMPLETED",
+          durationMs: Date.now() - startedAt,
+        },
+      });
+      return {
+        runId: run.id,
+        runtimeMode: "EVE_RUNTIME",
+        blockerNote: null,
+        subagentsUsed,
+        toolsCalled,
+        reply,
+        decisionExplanation: "Response and tool events came from the live Eve session.",
+        supportingRecords: { eveSessionId: eveTurn.sessionId, eveStatus: eveTurn.status },
+        pendingApprovalsCount: pending,
+        sessionId: eveTurn.sessionId,
+        streamIndex: eveTurn.streamIndex,
+        status: eveTurn.status,
+        inputRequests: eveTurn.inputRequests,
+      };
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "Eve runtime request failed.";
+      await prisma.agentRun.create({
+        data: {
+          organisationId: params.organisationId,
+          runtimeMode: "EVE_RUNTIME",
+          sessionId: params.sessionId ?? null,
+          trigger: "CHAT",
+          userQuery: q || "[Eve approval response]",
+          subagentsUsed: JSON.stringify(["eve"]),
+          toolsCalled: JSON.stringify([]),
+          responseText: "",
+          status: "FAILED",
+          durationMs: Date.now() - startedAt,
+        },
+      });
+      throw new Error(`Eve runtime request failed: ${reason}`);
     }
+  }
+
+  if (params.sessionId || params.inputResponses?.length || env.EVE_RUNTIME_MODE === "eve") {
+    throw new Error(
+      caps.blockerNote ?? "The Eve session cannot continue while the Eve runtime is unavailable."
+    );
   }
 
   // Match specific retailer queries or intent patterns using REAL database tools

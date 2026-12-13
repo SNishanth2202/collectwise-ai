@@ -10,11 +10,13 @@
     "agent"
   ],
   "scripts": {
-    "dev": "concurrently -n api,web -c emerald,blue \"npm run dev --workspace=apps/api\" \"npm run dev --workspace=apps/web\"",
+    "dev": "concurrently -k -n api,web,eve -c emerald,blue,magenta \"npm run dev --workspace=apps/api\" \"npm run dev --workspace=apps/web\" \"npm run dev:eve\"",
     "dev:api": "npm run dev --workspace=apps/api",
     "dev:web": "npm run dev --workspace=apps/web",
-    "dev:eve": "npx eve dev",
-    "build": "npm run build --workspace=packages/shared && npm run build --workspace=packages/financial-engine && npm run build --workspace=packages/policy-engine && npm run build --workspace=apps/api && npm run build --workspace=apps/web",
+    "dev:eve": "npm run dev --workspace=agent",
+    "build:packages": "npm run build --workspace=packages/shared && npm run build --workspace=packages/financial-engine && npm run build --workspace=packages/policy-engine && npm run build --workspace=packages/domain",
+    "build": "npm run build:packages && npm run build --workspace=apps/api && npm run build --workspace=apps/web && npm run build --workspace=agent",
+    "typecheck": "npm run build:packages && npm run typecheck --workspace=apps/api && npm run typecheck --workspace=apps/web && npm run typecheck --workspace=agent",
     "db:generate": "npx prisma generate --schema=prisma/schema.prisma",
     "db:push": "npx prisma db push --schema=prisma/schema.prisma",
     "db:seed": "npx tsx prisma/seed.ts",
@@ -22,10 +24,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
-    "eval:eve": "npx eve eval",
-    "eval:local": "npx tsx scripts/run-local-evals.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
-    "package:zip": "npx tsx scripts/create-submission-zip.ts"
+    "eval:eve": "npm run eval --workspace=agent",
+    "package:zip": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/create-submission-zip.ps1"
   },
   "devDependencies": {
     "@playwright/test": "^1.50.1",
@@ -34,7 +34,7 @@
     "prisma": "^6.6.0",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2",
-    "vitest": "^3.1.1"
+    "vitest": "^4.1.12"
   },
   "dependencies": {
     "@prisma/client": "^6.6.0",

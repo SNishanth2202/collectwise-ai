@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "eve dev",
     "build": "eve build",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
     "info": "eve info",
     "eval": "eve eval"
   },
@@ -15,6 +16,7 @@
     "@collectwise/policy-engine": "*",
     "@prisma/client": "^6.6.0",
     "eve": "^1.11.0",
+    "just-bash": "^3.6.0",
     "zod": "^3.24.2"
   }
 }
